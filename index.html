@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1019">
+  <meta name="description" content="Entrena un agente con Q-learning y enfréntate a él en una arena shooter.">
+  <title>Arena RL — Entrena. Juega. Aprende.</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="src/rl-agent.js" defer></script>
+  <script src="src/arena.js" defer></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Arena RL, inicio">
+        <span class="brand-mark" aria-hidden="true">A</span>
+        <span>ARENA<span class="brand-accent">RL</span></span>
+      </a>
+      <div class="topbar-meta">
+        <span class="online-dot"></span>
+        <span>LABORATORIO INTERACTIVO</span>
+      </div>
+    </header>
+
+    <section class="intro">
+      <div>
+        <p class="eyebrow">Aprendizaje por refuerzo · Shooter 2D</p>
+        <h1>Entrena a tu rival.<br><span>Luego enfréntalo.</span></h1>
+        <p class="intro-copy">El agente aprende a moverse y disparar probando estrategias en la arena. Observa sus decisiones, ajusta su entrenamiento y reta a la política que aprendió.</p>
+      </div>
+      <div class="intro-tag"><span>Q</span><span>LEARNING</span></div>
+    </section>
+
+    <section class="arena-layout" aria-label="Juego y controles">
+      <div class="game-column">
+        <section class="game-panel panel">
+          <div class="game-toolbar">
+            <div class="game-title">
+              <span class="live-indicator" id="liveIndicator"></span>
+              <div>
+                <h2 id="arenaTitle">Entrenamiento de la IA</h2>
+                <p id="arenaSubtitle">Mira una muestra de los episodios que actualizan su política.</p>
+              </div>
+            </div>
+            <span class="mode-badge" id="modeBadge">ENTRENAMIENTO</span>
+          </div>
+
+          <div class="canvas-wrap">
+            <canvas id="arena" aria-label="Arena de entrenamiento y combate"></canvas>
+            <div class="canvas-message" id="canvasMessage">
+              <span class="message-icon">◎</span>
+              <strong>La arena está lista</strong>
+              <span>Entrena al agente para desbloquear el duelo.</span>
+            </div>
+            <div class="touch-controls" aria-label="Controles táctiles">
+              <div class="touch-stick" id="touchStick" aria-label="Joystick de movimiento"><span id="stickKnob"></span></div>
+              <button class="touch-fire" id="touchFire" type="button" aria-label="Disparar">FUEGO</button>
+            </div>
+          </div>
+
+          <div class="arena-footer">
+            <div class="legend">
+              <span><i class="legend-swatch agent-swatch"></i>Agente RL</span>
+              <span><i class="legend-swatch player-swatch"></i><span id="legendOpponent">Rival simulado</span></span>
+              <span class="legend-hint" id="legendHint">En entrenamiento, ambos combatientes son simulados.</span>
+            </div>
+            <div class="key-hints" id="keyHints">
+              <kbd>WASD</kbd><span>mover</span><kbd>RATÓN</kbd><span>apuntar</span><kbd>CLIC / ESPACIO</kbd><span>disparar</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="learning-panel panel">
+          <div class="section-heading">
+            <div><p class="eyebrow">Telemetría en vivo</p><h2>Qué está aprendiendo</h2></div>
+            <span class="learning-state" id="learningState">AGENTE SIN ENTRENAR</span>
+          </div>
+          <div class="telemetry-grid">
+            <div class="telemetry-item"><span>Estado observado</span><strong id="currentState">—</strong></div>
+            <div class="telemetry-item"><span>Acción elegida</span><strong id="currentAction">—</strong></div>
+            <div class="telemetry-item"><span>Recompensa reciente</span><strong id="currentReward">—</strong></div>
+            <div class="telemetry-item"><span>Q(s,a) actualizado</span><strong id="currentQ">—</strong></div>
+          </div>
+          <div class="progress-row">
+            <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+            <span id="progressLabel">Configura episodios y pulsa Entrenar.</span>
+          </div>
+        </section>
+      </div>
+
+      <aside class="control-column">
+        <section class="control-panel panel">
+          <div class="section-heading compact">
+            <div><p class="eyebrow">Centro de control</p><h2>Entrenamiento</h2></div>
+            <span class="algorithm-tag">Q-LEARNING</span>
+          </div>
+          <p class="panel-copy">Cada episodio es un combate simulado. El agente prueba acciones, recibe recompensas y mejora su tabla Q.</p>
+
+          <label class="control-label" for="episodeCount">Episodios de entrenamiento</label>
+          <div class="input-suffix"><input id="episodeCount" type="number" min="50" max="3000" step="50" value="250"><span>rondas</span></div>
+          <p class="field-help">Se reproducen algunos episodios como demostración; todos contribuyen al aprendizaje.</p>
+
+          <label class="control-label" for="trainingSpeed">Velocidad de las demostraciones</label>
+          <select id="trainingSpeed">
+            <option value="3">Rápida · 3×</option>
+            <option value="6" selected>Muy rápida · 6×</option>
+            <option value="10">Máxima · 10×</option>
+          </select>
+
+          <div class="button-stack">
+            <button class="button button-primary" id="trainButton" type="button"><span>▶</span> Entrenar agente</button>
+            <button class="button button-stop" id="stopButton" type="button" hidden>■ Detener entrenamiento</button>
+            <button class="button button-secondary" id="duelButton" type="button" disabled><span>⚔</span> Jugar contra la IA</button>
+            <button class="button button-quiet" id="resetButton" type="button"><span>↻</span> Reiniciar arena</button>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-card"><span>Episodios</span><strong id="episodesStat">0</strong></div>
+            <div class="stat-card"><span>Victorias recientes</span><strong id="winRateStat">—</strong></div>
+            <div class="stat-card"><span>Exploración ε</span><strong id="epsilonStat">1.00</strong></div>
+            <div class="stat-card"><span>Estados aprendidos</span><strong id="statesStat">0</strong></div>
+          </div>
+          <div class="chart-heading"><span>Retorno por episodio</span><span id="lastReturn">—</span></div>
+          <canvas id="rewardChart" aria-label="Gráfica del retorno de los episodios"></canvas>
+          <p class="status-message" id="statusMessage" role="status" aria-live="polite">Aún no hay una política aprendida. Inicia el entrenamiento para comenzar.</p>
+        </section>
+
+        <section class="quick-rules panel">
+          <p class="eyebrow">Cómo jugar</p>
+          <div class="rule-row"><span class="rule-icon">01</span><p><strong>Entrena</strong><span>El agente combate rivales con estilos variados.</span></p></div>
+          <div class="rule-row"><span class="rule-icon">02</span><p><strong>Observa</strong><span>Sigue el estado, la acción, la recompensa y el cambio en Q.</span></p></div>
+          <div class="rule-row"><span class="rule-icon">03</span><p><strong>Desafía</strong><span>Muévete con WASD, apunta con el ratón y dispara.</span></p></div>
+        </section>
+      </aside>
+    </section>
+
+    <details class="explanation-panel panel">
+      <summary><span>¿Dónde está el aprendizaje por refuerzo?</span><span class="summary-plus">+</span></summary>
+      <div class="explanation-content">
+        <p><strong>Estado:</strong> distancia y dirección al jugador, salud de ambos y disponibilidad del arma. <strong>Acciones:</strong> ocho direcciones o quedarse quieto, combinadas con disparar/no disparar. <strong>Recompensa:</strong> positiva al acertar o ganar; negativa al recibir daño o perder.</p>
+        <div class="equation">Q(s,a) ← Q(s,a) + α [r + γ max Q(s′,a′) − Q(s,a)]</div>
+        <p>La política usa ε-greedy: al principio explora acciones nuevas y, conforme aprende, aprovecha las que dan mejores resultados. El modelo se guarda en este navegador; no se envían partidas a un servidor.</p>
+        <p class="code-locations"><strong>En el código:</strong> <code>src/rl-agent.js</code> define estados, acciones y la actualización Q. <code>src/arena.js</code> contiene <code>trainingStep()</code>, la simulación de episodios y las recompensas. La guía completa está en <a href="README.md">README.md</a>.</p>
+      </div>
+    </details>
+
+    <footer><span>Arena RL · Proyecto educativo de aprendizaje por refuerzo</span><span>HTML · Canvas · JavaScript · Sin dependencias</span></footer>
+  </main>
+</body>
+</html>
