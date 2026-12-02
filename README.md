@@ -45,8 +45,8 @@ node --check src\arena.js
 
 ## Publicación en GitHub Pages
 
-El workflow `.github/workflows/pages.yml` ejecuta las pruebas y despliega la carpeta como sitio estático al hacer push a `main`. La URL esperada es:
+El workflow `.github/workflows/pages.yml` ejecuta las pruebas, habilita Pages y despliega la carpeta como sitio estático al hacer push a `main`. La URL esperada es:
 
 `https://022101096.github.io/JUEGO-CON-APRENDIZAJE/`
 
-La primera publicación requiere que GitHub Actions tenga permiso de publicar Pages para el repositorio. El workflow configura y despliega el sitio; si la configuración de Pages está desactivada en GitHub, habilítala en **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+La primera publicación requiere que el token del workflow pueda habilitar Pages para el repositorio. Si el propietario no permite esa operación, habilita Pages manualmente en **Settings → Pages → Build and deployment → Source: GitHub Actions** y vuelve a ejecutar el workflow.
