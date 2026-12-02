@@ -2,6 +2,8 @@
 
 Shooter cenital 2D para navegador en el que una política Q-learning aprende a combatir y luego juega contra la persona. El agente puede moverse en una dirección y apuntar/disparar en otra. Está hecho con HTML, CSS, Canvas y JavaScript nativo; no necesita servidor de juego, frameworks ni dependencias de ejecución.
 
+[Descargar informe de avance](INFORME_ARENA_RL.docx)
+
 ## Ejecutar localmente
 
 Abre `index.html` en un navegador moderno o sirve esta carpeta con cualquier servidor estático. No hay un proceso de compilación.
