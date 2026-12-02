@@ -16,13 +16,23 @@ Abre `index.html` en un navegador moderno o sirve esta carpeta con cualquier ser
 
 No se envían movimientos, puntuaciones ni el modelo a un servidor. Cada navegador conserva su propio entrenamiento.
 
+## Menú y opciones
+
+Desde el menú principal puedes entrar a **Jugar** o a **Opciones**. Allí se puede elegir la duración del duelo entre 15 segundos y 5 minutos, el estilo de exploración del agente, el volumen de música ambiental y efectos, y activar o desactivar las partículas. Los cambios se guardan en el navegador; el temporizador muestra el tiempo restante y presenta una cuenta regresiva visible durante los últimos 10 segundos.
+
+La música espacial, el disparo, los impactos, la victoria y la derrota se sintetizan con Web Audio API, sin descargar pistas ni archivos de sonido. El audio comienza después de una acción del usuario. Los episodios usados para entrenar conservan un máximo de 18 segundos para que el aprendizaje no se vuelva demasiado lento; la duración elegida se usa en los duelos.
+
+El escenario incluye un campo estelar animado, planetas, anillos y una nebulosa. Los impactos hacen que ambos combatientes parpadeen en rojo y muestran el daño recibido.
+
 ## Dónde está el aprendizaje
 
 - `src/rl-agent.js`: definición de acciones, discretización del estado, política ε-greedy, ecuación de Q-learning, historial y serialización del modelo.
 - `src/arena.js`, `trainingStep()`: ejecuta episodios simulados y demostraciones visibles. Ambos pasan por `advanceFrame()`, de modo que las rondas rápidas y las animadas usan el mismo entorno.
 - `src/arena.js`, `chooseAgentAction()`: selecciona la acción del agente y actualiza Q con la experiencia acumulada desde su decisión anterior.
 - `src/arena.js`, `finishWorld()`: aplica la recompensa terminal por victoria, derrota o empate y registra el episodio.
-- `src/arena.js`, `updateBullets()`: asigna las recompensas por acertar y por recibir daño.
+- `src/arena.js`, `updateBullets()` y `registerDamage()`: asignan las recompensas por acertar/recibir daño y generan el destello rojo y las partículas.
+- `src/arena.js`, `updateTimerDisplay()`: muestra el tiempo restante y el aviso final de 10 segundos.
+- `src/audio.js`: genera la música ambiente y los sonidos de disparo, impacto, victoria y derrota.
 - `tests/rl-agent.test.cjs`: pruebas de estados, selección de acciones, actualización Q, persistencia y entradas inválidas.
 
 ### Formulación

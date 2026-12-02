@@ -8,6 +8,7 @@
   <title>Arena RL — Entrena. Juega. Aprende.</title>
   <link rel="stylesheet" href="styles.css">
   <script src="src/rl-agent.js" defer></script>
+  <script src="src/audio.js" defer></script>
   <script src="src/arena.js" defer></script>
 </head>
 <body>
@@ -23,13 +24,83 @@
       </div>
     </header>
 
-    <section class="intro">
+    <section class="menu-screen" id="mainMenu">
+      <div class="intro">
+        <div>
+          <p class="eyebrow">Aprendizaje por refuerzo · Shooter 2D</p>
+          <h1>Una arena.<br><span>Una IA que aprende.</span></h1>
+          <p class="intro-copy">Entrena al agente, observa cómo mejora y después enfréntate a él en una batalla interestelar.</p>
+        </div>
+        <div class="intro-tag"><span>Q</span><span>LEARNING</span></div>
+      </div>
+      <div class="menu-actions">
+        <button class="menu-button menu-play" id="playMenuButton" type="button"><span>▶</span><span><strong>Jugar</strong><small>Entrena y reta al agente</small></span><b>→</b></button>
+        <button class="menu-button menu-options" id="optionsMenuButton" type="button"><span>⚙</span><span><strong>Opciones</strong><small>Tiempo, audio y efectos</small></span><b>→</b></button>
+      </div>
+      <div class="menu-feature-grid">
+        <article class="menu-feature panel"><span class="feature-index">01 / ENTRENA</span><strong>Aprendizaje visible</strong><p>Observa episodios, acciones, recompensas y valores Q.</p></article>
+        <article class="menu-feature panel"><span class="feature-index">02 / JUEGA</span><strong>Duelo en tiempo real</strong><p>Muévete, apunta y lucha contra una política aprendida.</p></article>
+        <article class="menu-feature panel"><span class="feature-index">03 / EXPLORA</span><strong>Combate estelar</strong><p>Planetas, estrellas, efectos y música generada en el navegador.</p></article>
+      </div>
+    </section>
+
+    <section class="options-screen panel" id="optionsScreen" hidden>
+      <div class="options-heading">
+        <div><p class="eyebrow">Personaliza la experiencia</p><h1>Opciones</h1><p class="intro-copy">Los cambios se guardan en este navegador. El tiempo y el estilo de la IA se aplican al siguiente duelo.</p></div>
+        <span class="options-emblem" aria-hidden="true">⚙</span>
+      </div>
+      <div class="options-grid">
+        <div class="option-block">
+          <label class="control-label" for="durationSetting">Duración de cada partida</label>
+          <div class="range-heading"><span>15 segundos</span><strong id="durationValue">2:00</strong><span>5 minutos máx.</span></div>
+          <input class="range-input" id="durationSetting" type="range" min="15" max="300" step="15" value="120">
+          <p class="field-help">La cuenta regresiva avisará cuando queden 10 segundos. El entrenamiento conserva rondas cortas.</p>
+        </div>
+        <div class="option-block">
+          <label class="control-label" for="explorationSetting">Estilo de combate de la IA</label>
+          <select id="explorationSetting">
+            <option value="0.04">Táctico · sigue lo aprendido</option>
+            <option value="0.12">Variable · mezcla estrategia y sorpresa</option>
+            <option value="0.25">Impredecible · más exploración</option>
+          </select>
+          <p class="field-help">Ajusta cuánto explora la IA durante el duelo sin borrar lo que aprendió.</p>
+        </div>
+        <div class="option-block">
+          <label class="control-label" for="musicVolume">Volumen de música</label>
+          <div class="range-heading"><span>Silencio</span><strong id="musicValue">22%</strong><span>Máximo</span></div>
+          <input class="range-input" id="musicVolume" type="range" min="0" max="100" step="1" value="22">
+        </div>
+        <div class="option-block">
+          <label class="control-label" for="effectsVolume">Volumen de efectos</label>
+          <div class="range-heading"><span>Silencio</span><strong id="effectsValue">65%</strong><span>Máximo</span></div>
+          <input class="range-input" id="effectsVolume" type="range" min="0" max="100" step="1" value="65">
+        </div>
+        <label class="visual-toggle option-block" for="visualEffectsSetting">
+          <span><strong>Efectos de partículas</strong><small>Estelas, chispas y sacudida sutil al recibir daño.</small></span>
+          <input id="visualEffectsSetting" type="checkbox" checked>
+        </label>
+      </div>
+      <div class="options-actions">
+        <button class="button button-quiet" id="defaultsButton" type="button">Restaurar valores</button>
+        <div>
+          <button class="button button-secondary" id="previewSoundButton" type="button">♫ Probar sonido</button>
+          <button class="button button-primary" id="backFromOptionsButton" type="button">Guardar y volver</button>
+        </div>
+      </div>
+      <p class="options-note" id="optionsNote" role="status">La música y los efectos se generan localmente; no requieren archivos ni descargas.</p>
+    </section>
+
+    <div id="gameScreen" hidden>
+    <section class="intro game-intro">
       <div>
         <p class="eyebrow">Aprendizaje por refuerzo · Shooter 2D</p>
         <h1>Entrena a tu rival.<br><span>Luego enfréntalo.</span></h1>
         <p class="intro-copy">El agente aprende a moverse y disparar probando estrategias en la arena. Observa sus decisiones, ajusta su entrenamiento y reta a la política que aprendió.</p>
       </div>
-      <div class="intro-tag"><span>Q</span><span>LEARNING</span></div>
+      <div class="game-nav-actions">
+        <button class="button button-quiet" id="gameOptionsButton" type="button">⚙ Opciones</button>
+        <button class="button button-quiet" id="gameMenuButton" type="button">← Menú</button>
+      </div>
     </section>
 
     <section class="arena-layout" aria-label="Juego y controles">
@@ -48,6 +119,8 @@
 
           <div class="canvas-wrap">
             <canvas id="arena" aria-label="Arena de entrenamiento y combate"></canvas>
+            <div class="match-timer" id="matchTimer" role="timer" aria-label="Tiempo de partida" hidden><span id="timerCaption">TIEMPO RESTANTE</span><strong id="timerValue">02:00</strong></div>
+            <div class="countdown-alert" id="countdownAlert" aria-live="assertive" hidden><span>LA ARENA SE CIERRA EN</span><strong id="countdownValue">10</strong></div>
             <div class="canvas-message" id="canvasMessage">
               <span class="message-icon">◎</span>
               <strong>La arena está lista</strong>
@@ -144,6 +217,7 @@
         <p class="code-locations"><strong>En el código:</strong> <code>src/rl-agent.js</code> define estados, acciones y la actualización Q. <code>src/arena.js</code> contiene <code>trainingStep()</code>, la simulación de episodios y las recompensas. La guía completa está en <a href="README.md">README.md</a>.</p>
       </div>
     </details>
+    </div>
 
     <footer><span>Arena RL · Proyecto educativo de aprendizaje por refuerzo</span><span>HTML · Canvas · JavaScript · Sin dependencias</span></footer>
   </main>

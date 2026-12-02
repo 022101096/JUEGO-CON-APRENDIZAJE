@@ -5,10 +5,18 @@
   const HEIGHT = 600;
   const FPS = 60;
   const STEP = 1 / FPS;
-  const MAX_SECONDS = 18;
+  const TRAINING_SECONDS = 18;
   const DECISION_FRAMES = 8;
   const OPPONENT_FRAMES = 24;
   const MODEL_KEY = "arena-rl-model-v1";
+  const SETTINGS_KEY = "arena-rl-settings-v1";
+  const DEFAULT_SETTINGS = Object.freeze({
+    duration: 120,
+    exploration: 0.04,
+    musicVolume: 22,
+    effectsVolume: 65,
+    visualEffects: true
+  });
   const HUMAN_SPEED = 225;
   const AGENT_SPEED = 205;
   const BULLET_SPEED = 530;
@@ -25,10 +33,19 @@
     touchMove: { x: 0, y: 0 },
     touchFire: false
   };
+  const stars = Array.from({ length: 190 }, () => ({
+    x: Math.random() * WIDTH,
+    y: Math.random() * HEIGHT,
+    radius: 0.45 + Math.random() * 1.25,
+    phase: Math.random() * Math.PI * 2,
+    speed: 0.7 + Math.random() * 1.8
+  }));
 
   let model = RLAgent.createModel();
+  let settings = { ...DEFAULT_SETTINGS };
   let currentWorld = null;
   let trainingRun = null;
+  let optionsReturn = "mainMenu";
   let animationFrame = null;
   let trainingTimeout = null;
   let lastFrameTime = 0;
@@ -51,6 +68,8 @@
     $("trainingSpeed").disabled = active;
     $("duelButton").disabled = active || model.episodes === 0;
     $("resetButton").disabled = active;
+    $("gameOptionsButton").disabled = active;
+    $("gameMenuButton").disabled = active;
     $("learningState").textContent = active ? "POLÍTICA EN ACTUALIZACIÓN" :
       model.episodes ? "POLÍTICA APRENDIDA" : "AGENTE SIN ENTRENAR";
     $("learningState").classList.toggle("active", active || model.episodes > 0);
@@ -90,11 +109,62 @@
     }
   }
 
+  function loadSettings() {
+    try {
+      const saved = localStorage.getItem(SETTINGS_KEY);
+      if (!saved) return;
+      const parsed = JSON.parse(saved);
+      const duration = Number(parsed.duration);
+      const exploration = Number(parsed.exploration);
+      const musicVolume = Number(parsed.musicVolume);
+      const effectsVolume = Number(parsed.effectsVolume);
+      if (!Number.isInteger(duration) || duration < 15 || duration > 300 || duration % 15 !== 0 ||
+          ![0.04, 0.12, 0.25].includes(exploration) ||
+          !Number.isInteger(musicVolume) || musicVolume < 0 || musicVolume > 100 ||
+          !Number.isInteger(effectsVolume) || effectsVolume < 0 || effectsVolume > 100 ||
+          typeof parsed.visualEffects !== "boolean") {
+        throw new TypeError("Hay valores de opciones fuera del rango permitido.");
+      }
+      settings = { duration, exploration, musicVolume, effectsVolume, visualEffects: parsed.visualEffects };
+    } catch (error) {
+      setStatus(`No se pudieron cargar las opciones guardadas: ${error.message}`, "warning");
+    }
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      return true;
+    } catch (error) {
+      setStatus(`No se pudieron guardar las opciones: ${error.message}`, "warning");
+      return false;
+    }
+  }
+
+  function formatTime(seconds) {
+    const safeSeconds = Math.max(0, Math.ceil(seconds));
+    const minutes = Math.floor(safeSeconds / 60);
+    const remainder = safeSeconds % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+  }
+
+  function syncOptionsUi() {
+    $("durationSetting").value = String(settings.duration);
+    $("durationValue").textContent = formatTime(settings.duration);
+    $("explorationSetting").value = String(settings.exploration);
+    $("musicVolume").value = String(settings.musicVolume);
+    $("musicValue").textContent = `${settings.musicVolume}%`;
+    $("effectsVolume").value = String(settings.effectsVolume);
+    $("effectsValue").textContent = `${settings.effectsVolume}%`;
+    $("visualEffectsSetting").checked = settings.visualEffects;
+    ArenaAudio.setVolumes(settings.musicVolume / 100, settings.effectsVolume / 100);
+  }
+
   function makeFighter(x, y, team) {
     return {
       x, y, vx: 0, vy: 0, radius: 17, health: 100, maxHealth: 100,
       team, cooldown: 0, aimX: team === "agent" ? -1 : 1,
-      aimY: 0, moveX: 0, moveY: 0, wantsShoot: false
+      aimY: 0, moveX: 0, moveY: 0, wantsShoot: false, damageFlash: 0
     };
   }
 
@@ -102,9 +172,13 @@
     return {
       mode,
       style: style || "perseguidor",
+      durationSeconds: mode === "match" ? settings.duration : TRAINING_SECONDS,
+      explorationRate: mode === "match" ? settings.exploration : null,
       frame: 0,
       time: 0,
       bullets: [],
+      particles: [],
+      damageNumbers: [],
       player: makeFighter(150, HEIGHT / 2, "player"),
       agent: makeFighter(WIDTH - 150, HEIGHT / 2, "agent"),
       done: false,
@@ -117,7 +191,10 @@
       lastQ: null,
       decisionCount: 0,
       botPhase: Math.random() * Math.PI * 2,
-      muzzleFlash: 0
+      muzzleFlash: 0,
+      hitFlash: 0,
+      shake: 0,
+      lastTimerSecond: -1
     };
   }
 
@@ -162,7 +239,7 @@
     }
     const epsilon = world.mode === "training"
       ? RLAgent.epsilonForEpisode(model.episodes)
-      : Math.max(RLAgent.MIN_EPSILON, RLAgent.epsilonForEpisode(model.episodes) * 0.12);
+      : world.explorationRate;
     const actionIndex = RLAgent.chooseAction(model, state, epsilon);
     const action = moveForAction(actionIndex);
     world.agent.moveX = action.move[0];
@@ -178,6 +255,9 @@
     if (world.done) return;
     world.done = true;
     world.winner = winner;
+    if (world.mode === "match" && winner !== "draw") {
+      ArenaAudio.playResult(winner === "player" ? "victory" : "defeat");
+    }
     if (world.agentPending) {
       const terminalReward = world.agentReward + (winner === "agent" ? 6 : winner === "player" ? -6 : 0);
       const update = RLAgent.updateQ(
@@ -292,13 +372,41 @@
     world.player.wantsShoot = input.mouseDown || input.touchFire || heldKeys.has(" ");
   }
 
+  function burst(world, x, y, color, count, speed) {
+    if (!settings.visualEffects) return;
+    for (let index = 0; index < count; index += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const velocity = speed * (0.35 + Math.random() * 0.65);
+      world.particles.push({
+        x, y, vx: Math.cos(angle) * velocity, vy: Math.sin(angle) * velocity,
+        life: 0.25 + Math.random() * 0.25, maxLife: 0.5,
+        size: 1.5 + Math.random() * 3, color
+      });
+    }
+    if (world.particles.length > 240) world.particles.splice(0, world.particles.length - 240);
+  }
+
+  function registerDamage(world, target) {
+    target.health = Math.max(0, target.health - 12);
+    target.damageFlash = 0.34;
+    world.hitFlash = 0.12;
+    world.shake = settings.visualEffects ? 0.12 : 0;
+    world.damageNumbers.push({ x: target.x, y: target.y - 20, age: 0, life: 0.75, text: "−12" });
+    burst(world, target.x, target.y, "#ff465d", 16, 160);
+    if (world.mode === "match") ArenaAudio.playImpact();
+  }
+
   function fire(fighter, world) {
     if (!fighter.wantsShoot || fighter.cooldown > 0) return;
     const aimLength = Math.hypot(fighter.aimX, fighter.aimY) || 1;
     const aimX = fighter.aimX / aimLength, aimY = fighter.aimY / aimLength;
+    const muzzleX = fighter.x + aimX * (fighter.radius + 5);
+    const muzzleY = fighter.y + aimY * (fighter.radius + 5);
     world.bullets.push({
-      x: fighter.x + aimX * (fighter.radius + 5),
-      y: fighter.y + aimY * (fighter.radius + 5),
+      x: muzzleX,
+      y: muzzleY,
+      previousX: muzzleX - aimX * 14,
+      previousY: muzzleY - aimY * 14,
       vx: aimX * BULLET_SPEED,
       vy: aimY * BULLET_SPEED,
       team: fighter.team,
@@ -306,6 +414,8 @@
     });
     fighter.cooldown = 0.38;
     world.muzzleFlash = 0.07;
+    burst(world, muzzleX, muzzleY, fighter.team === "agent" ? "#72fff0" : "#ffd08b", 5, 95);
+    if (world.mode === "match") ArenaAudio.playShot();
   }
 
   function separateFighters(world) {
@@ -327,13 +437,15 @@
   function updateBullets(world) {
     const remaining = [];
     for (const bullet of world.bullets) {
+      bullet.previousX = bullet.x;
+      bullet.previousY = bullet.y;
       bullet.x += bullet.vx * STEP;
       bullet.y += bullet.vy * STEP;
       bullet.life -= STEP;
       const target = bullet.team === "agent" ? world.player : world.agent;
       const dx = target.x - bullet.x, dy = target.y - bullet.y;
       if (dx * dx + dy * dy <= (target.radius + 4) ** 2) {
-        target.health = Math.max(0, target.health - 12);
+        registerDamage(world, target);
         if (bullet.team === "agent") world.agentReward += 0.85;
         else world.agentReward -= 0.95;
         continue;
@@ -342,6 +454,27 @@
           bullet.y > -10 && bullet.y < HEIGHT + 10) remaining.push(bullet);
     }
     world.bullets = remaining;
+  }
+
+  function updateEffects(world) {
+    world.player.damageFlash = Math.max(0, world.player.damageFlash - STEP);
+    world.agent.damageFlash = Math.max(0, world.agent.damageFlash - STEP);
+    world.hitFlash = Math.max(0, world.hitFlash - STEP);
+    world.shake = Math.max(0, world.shake - STEP);
+    world.particles = world.particles.filter((particle) => {
+      particle.x += particle.vx * STEP;
+      particle.y += particle.vy * STEP;
+      particle.vx *= 0.96;
+      particle.vy *= 0.96;
+      particle.life -= STEP;
+      return particle.life > 0;
+    });
+    world.damageNumbers = world.damageNumbers.filter((damage) => {
+      damage.age += STEP;
+      damage.y -= 32 * STEP;
+      damage.life -= STEP;
+      return damage.life > 0;
+    });
   }
 
   function advanceFrame(world) {
@@ -358,6 +491,7 @@
     fire(agent, world);
     fire(player, world);
     updateBullets(world);
+    updateEffects(world);
     world.agentReward -= 0.0005;
     world.time += STEP;
     world.frame += 1;
@@ -365,7 +499,7 @@
 
     if (agent.health <= 0) finishWorld(world, "player");
     else if (player.health <= 0) finishWorld(world, "agent");
-    else if (world.time >= MAX_SECONDS) {
+    else if (world.time >= world.durationSeconds) {
       const winner = agent.health === player.health ? "draw" :
         agent.health > player.health ? "agent" : "player";
       finishWorld(world, winner);
@@ -381,7 +515,8 @@
   }
 
   function drawFighter(fighter, isAgent) {
-    const color = isAgent ? "#54e6d2" : "#ff9a64";
+    const takingDamage = fighter.damageFlash > 0;
+    const color = takingDamage ? "#ff465d" : isAgent ? "#54e6d2" : "#ff9a64";
     ctx.save();
     ctx.shadowColor = `${color}66`;
     ctx.shadowBlur = 20;
@@ -407,6 +542,16 @@
     ctx.lineTo(fighter.x + fighter.aimX * 25, fighter.y + fighter.aimY * 25);
     ctx.stroke();
     ctx.restore();
+    if (takingDamage) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, fighter.damageFlash / 0.2);
+      ctx.strokeStyle = "#ff435b";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(fighter.x, fighter.y, fighter.radius + 5 + fighter.damageFlash * 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
     drawHealthBar(fighter);
     ctx.fillStyle = "#c9d8e6";
     ctx.font = "11px 'DM Mono', monospace";
@@ -418,17 +563,98 @@
     return team === "agent" ? "IA" : currentWorld && currentWorld.mode === "training" ? "RIVAL" : "TÚ";
   }
 
-  function renderWorld(world) {
-    if (!world) {
-      ctx.clearRect(0, 0, displayWidth, displayHeight);
-      return;
+  function drawPlanet(x, y, radius, colors, ring) {
+    ctx.save();
+    const glow = ctx.createRadialGradient(x, y, radius * 0.45, x, y, radius * 2.2);
+    glow.addColorStop(0, `${colors[0]}24`);
+    glow.addColorStop(1, `${colors[0]}00`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    if (ring) {
+      ctx.strokeStyle = `${colors[1]}66`;
+      ctx.lineWidth = radius * 0.24;
+      ctx.beginPath();
+      ctx.ellipse(x, y, radius * 1.7, radius * 0.48, -0.22, 0, Math.PI * 2);
+      ctx.stroke();
     }
-    ctx.setTransform(viewScale, 0, 0, viewScale, viewOffsetX, viewOffsetY);
-    ctx.clearRect(0, 0, WIDTH, HEIGHT);
-    ctx.fillStyle = "#0a1119";
+    const surface = ctx.createRadialGradient(x - radius * 0.35, y - radius * 0.4, radius * 0.08, x, y, radius);
+    surface.addColorStop(0, colors[0]);
+    surface.addColorStop(0.7, colors[1]);
+    surface.addColorStop(1, "#101323");
+    ctx.fillStyle = surface;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.globalAlpha = 0.22;
+    ctx.strokeStyle = colors[2];
+    ctx.lineWidth = 7;
+    for (let band = -2; band <= 2; band += 1) {
+      ctx.beginPath();
+      ctx.ellipse(x + band * radius * 0.18, y + band * radius * 0.22,
+        radius * 0.86, radius * (0.18 + Math.abs(band) * 0.04), -0.25, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    if (ring) {
+      ctx.strokeStyle = `${colors[2]}99`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(x, y, radius * 1.7, radius * 0.48, -0.22, Math.PI * 1.05, Math.PI * 1.92);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSpaceBackground(world) {
+    ctx.fillStyle = "#070b18";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    const nebula = ctx.createLinearGradient(0, 0, WIDTH, HEIGHT);
+    nebula.addColorStop(0, "#15244a");
+    nebula.addColorStop(0.48, "#11192e");
+    nebula.addColorStop(1, "#142d39");
+    ctx.globalAlpha = 0.67;
+    ctx.fillStyle = nebula;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.globalAlpha = 1;
+
+    const cloud = ctx.createRadialGradient(530, 285, 10, 530, 285, 410);
+    cloud.addColorStop(0, "#6a287a2a");
+    cloud.addColorStop(0.55, "#32489420");
+    cloud.addColorStop(1, "#15244a00");
+    ctx.fillStyle = cloud;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    ctx.strokeStyle = "#172534";
+    drawPlanet(167, 127, 67, ["#91c3db", "#3e6397", "#bbd7e4"], true);
+    drawPlanet(793, 455, 43, ["#e8ac87", "#985b66", "#ffd0ac"], false);
+    drawPlanet(673, 112, 18, ["#c9b8ff", "#7564b2", "#e0d5ff"], false);
+
+    for (const star of stars) {
+      const twinkle = 0.34 + (Math.sin(world.time * star.speed + star.phase) + 1) * 0.28;
+      ctx.globalAlpha = twinkle;
+      ctx.fillStyle = star.radius > 1.25 ? "#e5f5ff" : "#a8c8ed";
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+      ctx.fill();
+      if (star.radius > 1.45) {
+        ctx.strokeStyle = "#c8e5ff66";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(star.x - 4, star.y);
+        ctx.lineTo(star.x + 4, star.y);
+        ctx.moveTo(star.x, star.y - 4);
+        ctx.lineTo(star.x, star.y + 4);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = "#9bc5e80b";
     ctx.lineWidth = 1;
     for (let x = 30; x < WIDTH; x += 40) {
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, HEIGHT); ctx.stroke();
@@ -436,36 +662,107 @@
     for (let y = 30; y < HEIGHT; y += 40) {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WIDTH, y); ctx.stroke();
     }
-    ctx.strokeStyle = "#25394a";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#7ec7db66";
+    ctx.lineWidth = 1.5;
     ctx.strokeRect(12, 12, WIDTH - 24, HEIGHT - 24);
+  }
+
+  function updateTimerDisplay(world) {
+    const timer = $("matchTimer");
+    const alert = $("countdownAlert");
+    if (world.mode !== "match") {
+      timer.hidden = true;
+      alert.hidden = true;
+      return;
+    }
+    const remaining = Math.max(0, world.durationSeconds - world.time);
+    const seconds = Math.ceil(remaining);
+    timer.hidden = false;
+    $("timerValue").textContent = formatTime(seconds);
+    timer.classList.toggle("urgent", seconds <= 10);
+    alert.hidden = seconds === 0 || seconds > 10;
+    if (seconds > 0 && seconds <= 10) $("countdownValue").textContent = String(seconds);
+    if (seconds !== world.lastTimerSecond) {
+      world.lastTimerSecond = seconds;
+      if (seconds === 10) setStatus("Quedan 10 segundos para terminar la partida.", "warning");
+    }
+  }
+
+  function renderWorld(world) {
+    if (!world) {
+      ctx.clearRect(0, 0, displayWidth, displayHeight);
+      $("matchTimer").hidden = true;
+      $("countdownAlert").hidden = true;
+      return;
+    }
+    updateTimerDisplay(world);
+    const shakeX = world.shake > 0 ? (Math.random() - 0.5) * world.shake * 26 : 0;
+    const shakeY = world.shake > 0 ? (Math.random() - 0.5) * world.shake * 26 : 0;
+    ctx.setTransform(viewScale, 0, 0, viewScale, viewOffsetX + shakeX * viewScale, viewOffsetY + shakeY * viewScale);
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    drawSpaceBackground(world);
 
     for (const bullet of world.bullets) {
-      ctx.fillStyle = bullet.team === "agent" ? "#9affed" : "#ffd0a4";
-      ctx.shadowColor = bullet.team === "agent" ? "#54e6d2" : "#ff9a64";
-      ctx.shadowBlur = 9;
+      const color = bullet.team === "agent" ? "#8cfff0" : "#ffd09a";
+      ctx.strokeStyle = bullet.team === "agent" ? "#54e6d288" : "#ff9a6488";
+      ctx.lineWidth = 4;
+      ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.arc(bullet.x, bullet.y, 3.5, 0, Math.PI * 2);
+      ctx.moveTo(bullet.previousX, bullet.previousY);
+      ctx.lineTo(bullet.x, bullet.y);
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(bullet.x, bullet.y, 3, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
     }
     drawFighter(world.player, false);
     drawFighter(world.agent, true);
 
+    for (const particle of world.particles) {
+      ctx.globalAlpha = Math.max(0, particle.life / particle.maxLife);
+      ctx.fillStyle = particle.color;
+      ctx.shadowColor = particle.color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+    for (const damage of world.damageNumbers) {
+      ctx.globalAlpha = Math.min(1, damage.life / 0.3);
+      ctx.fillStyle = "#ff5368";
+      ctx.font = "700 17px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.shadowColor = "#ff263f";
+      ctx.shadowBlur = 12;
+      ctx.fillText(damage.text, damage.x, damage.y);
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+    if (world.hitFlash > 0) {
+      ctx.fillStyle = `rgba(255, 35, 55, ${world.hitFlash * 0.13})`;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    }
+
     ctx.fillStyle = "#91a4b8";
-    ctx.font = "12px 'DM Mono', monospace";
+    ctx.font = "12px Consolas, monospace";
     ctx.textAlign = "left";
-    ctx.fillText(`TIEMPO  ${Math.max(0, MAX_SECONDS - world.time).toFixed(1)}s`, 25, 34);
+    ctx.fillText(world.mode === "training" ? `SIMULACIÓN · ${world.style.toUpperCase()}` : "DUELO · SECTOR 07", 25, 34);
     if (world.done) {
       ctx.fillStyle = "#08111bbd";
       ctx.fillRect(0, 0, WIDTH, HEIGHT);
       ctx.textAlign = "center";
       ctx.fillStyle = world.winner === "player" ? "#ffb17e" : "#6ce9d5";
-      ctx.font = "700 30px 'Space Grotesk', sans-serif";
+      ctx.font = "700 30px 'Segoe UI', sans-serif";
       ctx.fillText(world.winner === "player" ? "VICTORIA" :
         world.winner === "agent" ? "VICTORIA DEL AGENTE" : "EMPATE", WIDTH / 2, HEIGHT / 2 - 8);
       ctx.fillStyle = "#c3d0dd";
-      ctx.font = "14px 'DM Mono', monospace";
+      ctx.font = "14px Consolas, monospace";
       ctx.fillText(`Retorno del agente: ${world.totalReward.toFixed(2)}`, WIDTH / 2, HEIGHT / 2 + 22);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -519,7 +816,7 @@
   }
 
   function setScene(mode) {
-    $("canvasMessage").hidden = true;
+    if (currentWorld) $("canvasMessage").hidden = true;
     $("modeBadge").textContent = mode === "training" ? "ENTRENAMIENTO" : "DUELO";
     $("arenaTitle").textContent = mode === "training" ? "Entrenamiento de la IA" : "Tú contra el agente";
     $("arenaSubtitle").textContent = mode === "training"
@@ -651,6 +948,92 @@
     trainingStep();
   }
 
+  function enterGame() {
+    $("mainMenu").hidden = true;
+    $("optionsScreen").hidden = true;
+    $("gameScreen").hidden = false;
+    resizeCanvas();
+    ArenaAudio.unlock()
+      .then(() => ArenaAudio.startMusic())
+      .catch((error) => {
+        $("optionsNote").textContent = `Audio no disponible: ${error.message}`;
+        setStatus(`No se pudo iniciar el audio: ${error.message}`, "warning");
+      });
+  }
+
+  function openOptions(returnTo) {
+    if (trainingRun) {
+      setStatus("Detén el entrenamiento antes de abrir las opciones.", "warning");
+      return;
+    }
+    optionsReturn = returnTo;
+    stopMatchLoop();
+    $("mainMenu").hidden = true;
+    $("gameScreen").hidden = true;
+    $("optionsScreen").hidden = false;
+    syncOptionsUi();
+  }
+
+  function readOptionsFromUi() {
+    settings.duration = Number($("durationSetting").value);
+    settings.exploration = Number($("explorationSetting").value);
+    settings.musicVolume = Number($("musicVolume").value);
+    settings.effectsVolume = Number($("effectsVolume").value);
+    settings.visualEffects = $("visualEffectsSetting").checked;
+    $("durationValue").textContent = formatTime(settings.duration);
+    $("musicValue").textContent = `${settings.musicVolume}%`;
+    $("effectsValue").textContent = `${settings.effectsVolume}%`;
+    ArenaAudio.setVolumes(settings.musicVolume / 100, settings.effectsVolume / 100);
+    $("optionsNote").textContent = saveSettings()
+      ? "Opciones guardadas. Tiempo y estilo de IA: próximo duelo; audio y partículas: aplicación inmediata."
+      : "No se pudieron guardar las opciones; revisa el almacenamiento del navegador.";
+  }
+
+  function returnFromOptions() {
+    const saved = saveSettings();
+    $("optionsScreen").hidden = true;
+    if (optionsReturn === "game") {
+      $("gameScreen").hidden = false;
+      resizeCanvas();
+      if (currentWorld && currentWorld.mode === "match" && !currentWorld.done) {
+        lastFrameTime = 0;
+        matchLoop.accumulator = 0;
+        animationFrame = window.requestAnimationFrame(matchLoop);
+      } else if (currentWorld) renderWorld(currentWorld);
+    } else {
+      $("mainMenu").hidden = false;
+    }
+    $("optionsNote").textContent = saved
+      ? "Opciones guardadas. Tiempo y estilo de IA: próximo duelo; audio y partículas: aplicación inmediata."
+      : "No se pudieron guardar las opciones; revisa el almacenamiento del navegador.";
+  }
+
+  function returnToMenu() {
+    if (trainingRun) stopTraining();
+    stopMatchLoop();
+    currentWorld = null;
+    $("gameScreen").hidden = true;
+    $("optionsScreen").hidden = true;
+    $("mainMenu").hidden = false;
+    $("matchTimer").hidden = true;
+    $("countdownAlert").hidden = true;
+    ArenaAudio.stopMusic();
+    resizeCanvas();
+  }
+
+  function previewAudio() {
+    ArenaAudio.unlock()
+      .then(() => {
+        ArenaAudio.setVolumes(settings.musicVolume / 100, settings.effectsVolume / 100);
+        ArenaAudio.startMusic();
+        ArenaAudio.playShot();
+        $("optionsNote").textContent = "Vista previa: música espacial y efecto de disparo.";
+      })
+      .catch((error) => {
+        $("optionsNote").textContent = `Audio no disponible: ${error.message}`;
+      });
+  }
+
   function startDuel() {
     if (trainingRun || model.episodes === 0) return;
     stopMatchLoop();
@@ -667,6 +1050,7 @@
     if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
     animationFrame = null;
     lastFrameTime = 0;
+    matchLoop.accumulator = 0;
   }
 
   function matchLoop(timestamp) {
@@ -788,6 +1172,8 @@
 
   function initialize() {
     loadModel();
+    loadSettings();
+    syncOptionsUi();
     setTrainingUi(false);
     refreshStats();
     bindInput();
@@ -797,6 +1183,24 @@
     $("stopButton").addEventListener("click", stopTraining);
     $("duelButton").addEventListener("click", startDuel);
     $("resetButton").addEventListener("click", resetModel);
+    $("playMenuButton").addEventListener("click", enterGame);
+    $("optionsMenuButton").addEventListener("click", () => openOptions("mainMenu"));
+    $("gameOptionsButton").addEventListener("click", () => openOptions("game"));
+    $("gameMenuButton").addEventListener("click", returnToMenu);
+    $("backFromOptionsButton").addEventListener("click", returnFromOptions);
+    $("previewSoundButton").addEventListener("click", previewAudio);
+    $("defaultsButton").addEventListener("click", () => {
+      settings = { ...DEFAULT_SETTINGS };
+      syncOptionsUi();
+      $("optionsNote").textContent = saveSettings()
+        ? "Opciones restauradas a los valores predeterminados."
+        : "No se pudieron guardar las opciones restauradas.";
+    });
+    ["durationSetting", "explorationSetting", "musicVolume", "effectsVolume", "visualEffectsSetting"]
+      .forEach((id) => $(id).addEventListener("input", readOptionsFromUi));
+    ["explorationSetting", "visualEffectsSetting"].forEach((id) => {
+      $(id).addEventListener("change", readOptionsFromUi);
+    });
     setScene("training");
     if (model.episodes > 0) {
       $("canvasMessage").innerHTML = "<span class=\"message-icon\">◈</span><strong>Política cargada</strong><span>El agente recordó su entrenamiento en este navegador.</span>";
