@@ -1,6 +1,6 @@
 # Arena RL
 
-Shooter cenital 2D para navegador en el que una política Q-learning aprende a combatir y luego juega contra la persona. Está hecho con HTML, CSS, Canvas y JavaScript nativo; no necesita servidor de juego, frameworks ni dependencias de ejecución.
+Shooter cenital 2D para navegador en el que una política Q-learning aprende a combatir y luego juega contra la persona. El agente puede moverse en una dirección y apuntar/disparar en otra. Está hecho con HTML, CSS, Canvas y JavaScript nativo; no necesita servidor de juego, frameworks ni dependencias de ejecución.
 
 ## Ejecutar localmente
 
@@ -34,11 +34,13 @@ El escenario incluye un campo estelar animado, planetas, anillos y una nebulosa.
 - `src/arena.js`, `updateTimerDisplay()`: muestra el tiempo restante y el aviso final de 10 segundos.
 - `src/audio.js`: genera la música ambiente y los sonidos de disparo, impacto, victoria y derrota.
 - `tests/rl-agent.test.cjs`: pruebas de estados, selección de acciones, actualización Q, persistencia y entradas inválidas.
+- `src/rl-agent.js`, `deserialize()`: migra automáticamente los modelos anteriores de 18 a 144 acciones, conservando los valores aprendidos de movimiento y disparo.
 
 ### Formulación
 
-- **Estado:** distancia discretizada, sector angular al oponente, bandas de salud de ambos combatientes y disponibilidad del arma.
-- **Acción:** ocho direcciones o quedarse quieto, cada una combinada con disparar o no disparar (18 acciones).
+- **Estado:** distancia discretizada, sector al oponente, sector actual del arma, bandas de salud de ambos combatientes y disponibilidad del arma.
+- **Acción:** nueve decisiones de movimiento × ocho direcciones independientes del arma × disparar/no disparar (144 acciones).
+- **Rotación del arma:** el agente decide una orientación de apuntado; el arma gira hacia esa orientación sin cambiar la dirección de movimiento del personaje.
 - **Recompensa:** acierto `+0.85`, daño recibido `−0.95`, pequeño coste por paso, victoria `+6`, derrota `−6` y empate `0`.
 - **Exploración:** ε-greedy con decaimiento desde `1.00` hasta un mínimo de `0.04`.
 - **Actualización:** `Q(s,a) ← Q(s,a) + α [r + γ max Q(s′,a′) − Q(s,a)]`, con `α = 0.18` y `γ = 0.92`. Los estados terminales no incluyen valor futuro.

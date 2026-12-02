@@ -82,7 +82,7 @@
     $("winRateStat").textContent = recent.length
       ? `${Math.round(wins / recent.length * 100)}%`
       : "—";
-    $("epsilonStat").textContent = RLAgent.epsilonForEpisode(model.episodes).toFixed(2);
+    $("epsilonStat").textContent = RLAgent.epsilonForEpisode(model.policyEpisodes).toFixed(2);
     $("statesStat").textContent = model.q.size.toLocaleString("es");
     $("duelButton").disabled = Boolean(trainingRun) || model.episodes === 0;
     drawChart();
@@ -161,10 +161,12 @@
   }
 
   function makeFighter(x, y, team) {
+    const aimAngle = team === "agent" ? Math.PI : 0;
     return {
       x, y, vx: 0, vy: 0, radius: 17, health: 100, maxHealth: 100,
-      team, cooldown: 0, aimX: team === "agent" ? -1 : 1,
-      aimY: 0, moveX: 0, moveY: 0, wantsShoot: false, damageFlash: 0
+      team, cooldown: 0, aimX: Math.cos(aimAngle), aimY: Math.sin(aimAngle),
+      aimAngle, targetAimAngle: aimAngle,
+      moveX: 0, moveY: 0, wantsShoot: false, damageFlash: 0
     };
   }
 
@@ -207,7 +209,8 @@
       distance, angle,
       world.agent.health / world.agent.maxHealth,
       world.player.health / world.player.maxHealth,
-      world.agent.cooldown <= 0
+      world.agent.cooldown <= 0,
+      world.agent.aimAngle
     );
   }
 
@@ -228,22 +231,26 @@
   function chooseAgentAction(world) {
     const state = getState(world);
     if (world.agentPending) {
+      const targetAngle = Math.atan2(world.player.y - world.agent.y, world.player.x - world.agent.x);
+      const alignment = Math.cos(targetAngle - world.agent.aimAngle);
+      const reward = world.agentReward + alignment * 0.08 - 0.012;
       const update = RLAgent.updateQ(
         model, world.agentPending.state, world.agentPending.action,
-        world.agentReward - 0.012, state, false
+        reward, state, false
       );
-      world.lastReward = world.agentReward - 0.012;
+      world.lastReward = reward;
       world.lastQ = update.newValue;
       world.totalReward += world.lastReward;
       world.agentReward = 0;
     }
     const epsilon = world.mode === "training"
-      ? RLAgent.epsilonForEpisode(model.episodes)
+      ? RLAgent.epsilonForEpisode(model.policyEpisodes)
       : world.explorationRate;
     const actionIndex = RLAgent.chooseAction(model, state, epsilon);
     const action = moveForAction(actionIndex);
     world.agent.moveX = action.move[0];
     world.agent.moveY = action.move[1];
+    world.agent.targetAimAngle = action.aimAngle;
     world.agent.wantsShoot = action.shoot;
     world.agentPending = { state, action: actionIndex };
     world.lastAction = actionIndex;
@@ -369,7 +376,19 @@
     const distance = Math.hypot(dx, dy) || 1;
     world.player.aimX = dx / distance;
     world.player.aimY = dy / distance;
+    world.player.aimAngle = Math.atan2(dy, dx);
     world.player.wantsShoot = input.mouseDown || input.touchFire || heldKeys.has(" ");
+  }
+
+  function rotateAgentWeapon(agent) {
+    const difference = Math.atan2(
+      Math.sin(agent.targetAimAngle - agent.aimAngle),
+      Math.cos(agent.targetAimAngle - agent.aimAngle)
+    );
+    const maximumTurn = 5.2 * STEP;
+    agent.aimAngle += Math.max(-maximumTurn, Math.min(maximumTurn, difference));
+    agent.aimX = Math.cos(agent.aimAngle);
+    agent.aimY = Math.sin(agent.aimAngle);
   }
 
   function burst(world, x, y, color, count, speed) {
@@ -486,6 +505,7 @@
     moveFighter(agent, agent.moveX, agent.moveY, AGENT_SPEED);
     moveFighter(player, player.moveX, player.moveY, HUMAN_SPEED);
     separateFighters(world);
+    rotateAgentWeapon(agent);
     agent.cooldown = Math.max(0, agent.cooldown - STEP);
     player.cooldown = Math.max(0, player.cooldown - STEP);
     fire(agent, world);
@@ -525,6 +545,14 @@
     ctx.arc(fighter.x, fighter.y, fighter.radius + 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
+    ctx.save();
+    ctx.translate(fighter.x, fighter.y);
+    ctx.rotate(Math.atan2(fighter.aimY, fighter.aimX));
+    ctx.fillStyle = takingDamage ? "#ff465d" : "#c5d6e5";
+    ctx.fillRect(fighter.radius - 3, -4, 21, 8);
+    ctx.fillStyle = color;
+    ctx.fillRect(fighter.radius + 13, -5, 6, 10);
+    ctx.restore();
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(fighter.x, fighter.y, fighter.radius, 0, Math.PI * 2);

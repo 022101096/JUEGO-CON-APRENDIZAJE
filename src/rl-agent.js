@@ -9,24 +9,46 @@
   const ALPHA = 0.18;
   const GAMMA = 0.92;
   const MIN_EPSILON = 0.04;
-  const ACTIONS = [
-    { move: [1, 0], label: "Avanzar a la derecha" },
-    { move: [1, 1], label: "Avanzar abajo-derecha" },
-    { move: [0, 1], label: "Avanzar hacia abajo" },
-    { move: [-1, 1], label: "Avanzar abajo-izquierda" },
-    { move: [-1, 0], label: "Avanzar a la izquierda" },
-    { move: [-1, -1], label: "Avanzar arriba-izquierda" },
-    { move: [0, -1], label: "Avanzar hacia arriba" },
-    { move: [1, -1], label: "Avanzar arriba-derecha" },
-    { move: [0, 0], label: "Mantener posición" }
-  ].flatMap((direction) => [false, true].map((shoot) => ({
-    move: direction.move,
-    shoot,
-    label: `${direction.label}${shoot ? " y disparar" : ""}`
-  })));
+  const MODEL_VERSION = 2;
+  const MOVE_DIRECTIONS = [
+    { vector: [1, 0], label: "→" },
+    { vector: [1, 1], label: "↘" },
+    { vector: [0, 1], label: "↓" },
+    { vector: [-1, 1], label: "↙" },
+    { vector: [-1, 0], label: "←" },
+    { vector: [-1, -1], label: "↖" },
+    { vector: [0, -1], label: "↑" },
+    { vector: [1, -1], label: "↗" },
+    { vector: [0, 0], label: "quieto" }
+  ];
+  const AIM_DIRECTIONS = MOVE_DIRECTIONS.slice(0, 8).map(({ vector, label }) => ({
+    vector: vector.map((value) => value / Math.hypot(...vector)),
+    label,
+    angle: Math.atan2(vector[1], vector[0])
+  }));
+  const ACTIONS = MOVE_DIRECTIONS.flatMap((movement) =>
+    AIM_DIRECTIONS.flatMap((aim) =>
+      [false, true].map((shoot) => ({
+        move: movement.vector,
+        moveLabel: movement.label,
+        aim: aim.vector,
+        aimLabel: aim.label,
+        aimAngle: aim.angle,
+        shoot,
+        label: `${movement.label === "quieto" ? "Quedarse quieto" : `Mover ${movement.label}`} · apuntar ${aim.label}${shoot ? " · disparar" : ""}`
+      }))
+    )
+  );
 
   function createModel() {
-    return { version: 1, episodes: 0, outcomes: [], returns: [], q: new Map() };
+    return {
+      version: MODEL_VERSION,
+      episodes: 0,
+      policyEpisodes: 0,
+      outcomes: [],
+      returns: [],
+      q: new Map()
+    };
   }
 
   function band(value, thresholds) {
@@ -34,13 +56,19 @@
     return thresholds.reduce((result, threshold) => result + (value >= threshold ? 1 : 0), 0);
   }
 
-  function stateKey(distance, angle, agentHealth, opponentHealth, weaponReady) {
+  function angleSector(angle) {
     if (!Number.isFinite(angle)) throw new TypeError("El ángulo del estado debe ser finito.");
+    const circle = Math.PI * 2;
+    return Math.round((((angle % circle) + circle) % circle) / (Math.PI / 4)) % 8;
+  }
+
+  function stateKey(distance, angle, agentHealth, opponentHealth, weaponReady, aimAngle) {
     const distanceBand = band(distance, [180, 360]);
-    const sector = (Math.round((((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4))) % 8;
+    const targetSector = angleSector(angle);
     const agentHealthBand = band(agentHealth, [0.34, 0.68]);
     const opponentHealthBand = band(opponentHealth, [0.34, 0.68]);
-    return `${distanceBand}:${sector}:${agentHealthBand}:${opponentHealthBand}:${weaponReady ? 1 : 0}`;
+    const aimSector = angleSector(aimAngle === undefined ? 0 : aimAngle);
+    return `${distanceBand}:${targetSector}:${agentHealthBand}:${opponentHealthBand}:${weaponReady ? 1 : 0}:${aimSector}`;
   }
 
   function rowFor(model, key, create) {
@@ -84,7 +112,7 @@
 
   function epsilonForEpisode(episodes) {
     if (!Number.isFinite(episodes) || episodes < 0) throw new RangeError("El número de episodios no puede ser negativo.");
-    return Math.max(MIN_EPSILON, Math.pow(0.985, episodes));
+    return Math.max(MIN_EPSILON, Math.pow(0.992, episodes));
   }
 
   function recordEpisode(model, outcome, totalReward) {
@@ -93,16 +121,37 @@
     }
     if (!Number.isFinite(totalReward)) throw new TypeError("El retorno del episodio debe ser finito.");
     model.episodes += 1;
+    model.policyEpisodes += 1;
     model.outcomes.push(outcome);
     model.returns.push(totalReward);
     if (model.outcomes.length > 100) model.outcomes.shift();
     if (model.returns.length > 300) model.returns.shift();
   }
 
+  function migrateLegacyRow(key, oldValues, model) {
+    const stateParts = key.split(":");
+    if (stateParts.length !== 5 || !stateParts.every((part) => /^\d+$/.test(part))) {
+      throw new TypeError("La tabla Q anterior contiene un estado inválido.");
+    }
+    for (let aimSector = 0; aimSector < AIM_DIRECTIONS.length; aimSector += 1) {
+      const state = `${key}:${aimSector}`;
+      const values = Array(ACTIONS.length).fill(0);
+      for (let move = 0; move < MOVE_DIRECTIONS.length; move += 1) {
+        for (let shoot = 0; shoot < 2; shoot += 1) {
+          const legacyIndex = move * 2 + shoot;
+          const newIndex = (move * AIM_DIRECTIONS.length + aimSector) * 2 + shoot;
+          values[newIndex] = oldValues[legacyIndex];
+        }
+      }
+      model.q.set(state, values);
+    }
+  }
+
   function serialize(model) {
     return JSON.stringify({
-      version: 1,
+      version: MODEL_VERSION,
       episodes: model.episodes,
+      policyEpisodes: model.policyEpisodes,
       outcomes: model.outcomes,
       returns: model.returns,
       q: Array.from(model.q.entries())
@@ -111,21 +160,30 @@
 
   function deserialize(serialized) {
     const data = typeof serialized === "string" ? JSON.parse(serialized) : serialized;
-    if (!data || data.version !== 1 || !Number.isInteger(data.episodes) || data.episodes < 0 ||
-        !Array.isArray(data.outcomes) || !Array.isArray(data.returns) || !Array.isArray(data.q)) {
+    if (!data || (data.version !== 1 && data.version !== MODEL_VERSION) ||
+        !Number.isInteger(data.episodes) || data.episodes < 0 ||
+        !Array.isArray(data.outcomes) || !Array.isArray(data.returns) || !Array.isArray(data.q) ||
+        (data.version === MODEL_VERSION &&
+          (!Number.isInteger(data.policyEpisodes) || data.policyEpisodes < 0))) {
       throw new TypeError("El modelo guardado no tiene el formato esperado.");
     }
     const model = createModel();
     model.episodes = data.episodes;
+    model.policyEpisodes = data.version === 1 ? 0 : data.policyEpisodes;
     model.outcomes = data.outcomes.slice(-100);
     model.returns = data.returns.slice(-300);
     for (const entry of data.q) {
       if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" ||
-          !Array.isArray(entry[1]) || entry[1].length !== ACTIONS.length ||
-          !entry[1].every(Number.isFinite)) {
+          !Array.isArray(entry[1]) || !entry[1].every(Number.isFinite)) {
         throw new TypeError("La tabla Q guardada contiene datos inválidos.");
       }
-      model.q.set(entry[0], entry[1].slice());
+      if (data.version === 1) {
+        if (entry[1].length !== 18) throw new TypeError("La tabla Q anterior tiene un tamaño inválido.");
+        migrateLegacyRow(entry[0], entry[1], model);
+      } else {
+        if (entry[1].length !== ACTIONS.length) throw new TypeError("La tabla Q guardada tiene un tamaño inválido.");
+        model.q.set(entry[0], entry[1].slice());
+      }
     }
     if (model.outcomes.some((value) => value !== -1 && value !== 0 && value !== 1) ||
         !model.returns.every(Number.isFinite)) {

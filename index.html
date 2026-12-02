@@ -95,7 +95,7 @@
       <div>
         <p class="eyebrow">Aprendizaje por refuerzo · Shooter 2D</p>
         <h1>Entrena a tu rival.<br><span>Luego enfréntalo.</span></h1>
-        <p class="intro-copy">El agente aprende a moverse y disparar probando estrategias en la arena. Observa sus decisiones, ajusta su entrenamiento y reta a la política que aprendió.</p>
+        <p class="intro-copy">El agente aprende a moverse, orientar su arma de forma independiente y disparar. Observa sus decisiones, ajusta su entrenamiento y reta a la política que aprendió.</p>
       </div>
       <div class="game-nav-actions">
         <button class="button button-quiet" id="gameOptionsButton" type="button">⚙ Opciones</button>
@@ -171,7 +171,7 @@
           <p class="panel-copy">Cada episodio es un combate simulado. El agente prueba acciones, recibe recompensas y mejora su tabla Q.</p>
 
           <label class="control-label" for="episodeCount">Episodios de entrenamiento</label>
-          <div class="input-suffix"><input id="episodeCount" type="number" min="50" max="3000" step="50" value="250"><span>rondas</span></div>
+          <div class="input-suffix"><input id="episodeCount" type="number" min="50" max="3000" step="50" value="500"><span>rondas</span></div>
           <p class="field-help">Se reproducen algunos episodios como demostración; todos contribuyen al aprendizaje.</p>
 
           <label class="control-label" for="trainingSpeed">Velocidad de las demostraciones</label>
@@ -211,7 +211,7 @@
     <details class="explanation-panel panel">
       <summary><span>¿Dónde está el aprendizaje por refuerzo?</span><span class="summary-plus">+</span></summary>
       <div class="explanation-content">
-        <p><strong>Estado:</strong> distancia y dirección al jugador, salud de ambos y disponibilidad del arma. <strong>Acciones:</strong> ocho direcciones o quedarse quieto, combinadas con disparar/no disparar. <strong>Recompensa:</strong> positiva al acertar o ganar; negativa al recibir daño o perder.</p>
+        <p><strong>Estado:</strong> distancia y dirección al jugador, orientación actual del arma, salud de ambos y disponibilidad del arma. <strong>Acciones:</strong> nueve opciones de movimiento combinadas independientemente con ocho direcciones de apuntado y disparar/no disparar (144 combinaciones). El arma gira hacia su objetivo sin obligar al personaje a moverse en esa dirección. <strong>Recompensa:</strong> positiva al acertar, apuntar al rival o ganar; negativa al recibir daño o perder.</p>
         <div class="equation">Q(s,a) ← Q(s,a) + α [r + γ max Q(s′,a′) − Q(s,a)]</div>
         <p>La política usa ε-greedy: al principio explora acciones nuevas y, conforme aprende, aprovecha las que dan mejores resultados. El modelo se guarda en este navegador; no se envían partidas a un servidor.</p>
         <p class="code-locations"><strong>En el código:</strong> <code>src/rl-agent.js</code> define estados, acciones y la actualización Q. <code>src/arena.js</code> contiene <code>trainingStep()</code>, la simulación de episodios y las recompensas. La guía completa está en <a href="README.md">README.md</a>.</p>
