@@ -85,6 +85,7 @@
       throw new RangeError("Épsilon debe estar entre 0 y 1.");
     }
     const rng = random || Math.random;
+    // Política ε-greedy: explora una acción aleatoria con probabilidad ε; si no, aprovecha el mayor valor Q.
     if (rng() < epsilon) return Math.floor(rng() * ACTIONS.length);
     const values = rowFor(model, key, false);
     const maximum = Math.max(...values);
@@ -104,6 +105,8 @@
     const nextValues = terminal ? null : rowFor(model, nextKey, true);
     const oldValue = values[action];
     const futureValue = nextValues ? Math.max(...nextValues) : 0;
+    // Actualización Q-learning: Q(s,a) ← Q(s,a) + α[r + γ·max Q(s',a') − Q(s,a)].
+    // Si el episodio terminó, no se añade valor futuro (futureValue = 0).
     const target = reward + (terminal ? 0 : GAMMA * futureValue);
     const newValue = oldValue + ALPHA * (target - oldValue);
     values[action] = newValue;

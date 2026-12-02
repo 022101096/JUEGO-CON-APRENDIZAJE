@@ -233,7 +233,9 @@
     if (world.agentPending) {
       const targetAngle = Math.atan2(world.player.y - world.agent.y, world.player.x - world.agent.x);
       const alignment = Math.cos(targetAngle - world.agent.aimAngle);
+      // Recompensa intermedia: daño/acierto del paso anterior + precisión del arma − coste por tiempo.
       const reward = world.agentReward + alignment * 0.08 - 0.012;
+      // AQUÍ aprende en cada decisión: actualiza Q usando (estado, acción, recompensa, estado siguiente).
       const update = RLAgent.updateQ(
         model, world.agentPending.state, world.agentPending.action,
         reward, state, false
@@ -243,6 +245,7 @@
       world.totalReward += world.lastReward;
       world.agentReward = 0;
     }
+    // Durante el entrenamiento ε disminuye con los episodios; durante un duelo usa la exploración elegida.
     const epsilon = world.mode === "training"
       ? RLAgent.epsilonForEpisode(model.policyEpisodes)
       : world.explorationRate;
@@ -266,6 +269,7 @@
       ArenaAudio.playResult(winner === "player" ? "victory" : "defeat");
     }
     if (world.agentPending) {
+      // Al terminar el episodio, victoria/derrota/empate entrega la recompensa final a la última acción.
       const terminalReward = world.agentReward + (winner === "agent" ? 6 : winner === "player" ? -6 : 0);
       const update = RLAgent.updateQ(
         model, world.agentPending.state, world.agentPending.action,
@@ -278,6 +282,7 @@
       world.agentPending = null;
     }
     if (world.mode === "training") {
+      // Registra el resultado del episodio para métricas y para el decaimiento de ε.
       RLAgent.recordEpisode(model, winner === "agent" ? 1 : winner === "player" ? -1 : 0, world.totalReward);
       trainingRun.completed += 1;
       trainingRun.history.push(world.totalReward);
@@ -912,7 +917,8 @@
     setStatus(`Entrenamiento detenido tras ${completed} episodios. Lo aprendido se conservó.`, "warning");
   }
 
-  // trainingStep ejecuta episodios completos: simulación rápida o muestra animada del mismo Q-learning.
+  // BUCLE DE ENTRENAMIENTO: ejecuta episodios completos con el mismo Q-learning:
+  // algunos se animan para observar al agente y los demás se simulan acelerados.
   function trainingStep() {
     if (!trainingRun) return;
     const run = trainingRun;
@@ -944,6 +950,7 @@
         return;
       }
       const world = beginTrainingEpisode(index);
+      // Las rondas rápidas recorren el mismo entorno cuadro a cuadro; cada una también actualiza la política.
       while (!world.done) advanceFrame(world);
       $("progressBar").style.width = `${run.completed / run.target * 100}%`;
       $("progressLabel").textContent = `Entrenamiento · ${run.completed} de ${run.target} episodios`;
@@ -960,6 +967,7 @@
       return;
     }
     stopMatchLoop();
+    // Inicializa una sesión de entrenamiento con la cantidad de episodios seleccionada en la interfaz.
     trainingRun = {
       target,
       completed: 0,
